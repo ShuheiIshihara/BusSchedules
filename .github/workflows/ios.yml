@@ -1,0 +1,102 @@
+name: iOS CI
+
+# iOS アプリのビルドと単体テスト、重複除去ルールの Python 側テストを実行する。
+# 本番 Supabase には接続しない(xcconfig はテンプレートのダミー値を使う)。
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "20_Source/BusNow/**"
+      - "scripts/check_dedup.py"
+      - "scripts/test_dedup_rule.py"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "20_Source/BusNow/**"
+      - "scripts/check_dedup.py"
+      - "scripts/test_dedup_rule.py"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dedup-rule:
+    name: Dedup rule (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/test_dedup_rule.py
+
+  build-and-test:
+    name: Build and unit tests
+    runs-on: macos-latest
+    # xcodebuild test はテスト終了後もプロセスが残ることがあるため上限を設ける
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: 20_Source/BusNow
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Create xcconfig from templates (dummy values)
+        run: |
+          for c in Debug Release; do
+            cp "Config-$c.xcconfig.template" "Config-$c.xcconfig"
+          done
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j \
+            | python3 -c 'import json,sys
+          d=json.load(sys.stdin)["devices"]
+          ios=sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+          for k in reversed(ios):
+              for dev in d[k]:
+                  if dev["name"].startswith("iPhone"):
+                      print(dev["udid"]); sys.exit()')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$UDID"
+
+      - name: Build
+        run: |
+          xcodebuild build-for-testing \
+            -scheme BusNow \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Unit tests
+        run: |
+          xcodebuild test-without-building \
+            -scheme BusNow \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            -only-testing:BusNowTests \
+            -resultBundlePath TestResults.xcresult
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TestResults
+          path: 20_Source/BusNow/TestResults.xcresult
+          retention-days: 7
