@@ -38,6 +38,7 @@
 ```
 
 ## プロジェクト固有の規約
+- GitHub Issue の要望は `/issue-requirements`(要件)→ `/issue-spec`(外部仕様)→ `/issue-implement`(実装)の順に `<番号>` を付けて対応し、各段階で人の承認を得る。成果物は `10_Document/09_Issue/<番号>/`。作業ブランチは `develop` から切り、PR も `develop` に向ける。
 - **本番DBには絶対に書き込まない。** ホストされたDBは本番の1つだけで、ステージングはない。DBの変更はローカル環境で先に検証する(`supabase/CLAUDE.md`)。
 - **秘密情報ファイルを読まない・コミットしない**: ルートの env ファイル、`20_Source/Web/.env.local`、`Config-Debug.xcconfig`、`Config-Release.xcconfig`。`.claude/settings.json` と `.claude/hooks/guard-bash.sh` で強制しているため、これらのファイル名がコマンドに含まれるだけで止まる(コミットメッセージも同様)。その場合は `git commit -F <ファイル>` を使う。
 - UI文言・エラーメッセージ: 日本語
